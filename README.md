@@ -8,15 +8,24 @@ Permite registrar receitas e despesas, organizar por categorias, definir orçame
 
 - [Expo](https://expo.dev) SDK 58 com [Expo Router](https://docs.expo.dev/router/introduction/) (rotas em `src/app/`)
 - React Native e TypeScript
-- SQLite (`expo-sqlite`) para armazenamento local e Firebase (Authentication e Cloud Firestore) para sincronização
+- SQLite (`expo-sqlite` com SQLCipher) para armazenamento local e Firebase (Authentication e Cloud Firestore) para sincronização
 
-> Estado atual: os lançamentos usam dados de exemplo e categorias, orçamentos e alertas ficam em memória. A persistência em SQLite e a integração com o Firebase ainda estão em desenvolvimento.
+> Estado atual: os lançamentos são persistidos no SQLite criptografado e vinculados ao UID do Firebase. Categorias, orçamentos e alertas ainda ficam em memória.
+
+## Persistência local
+
+- O schema completo e o seed estão em `database/`; as migrations versionadas executadas pelo app ficam em `src/database/`.
+- A chave SQLCipher é criada no primeiro acesso e armazenada no SecureStore do sistema.
+- Cada operação do repositório de lançamentos recebe o UID autenticado; as consultas e alterações são sempre limitadas a esse usuário.
+- Repositórios que usarem SQLite devem executar operações com `runDatabaseOperation` e criar a linha local do usuário com `ensureLocalUser`.
+- SQLCipher exige uma development build nativa; o armazenamento de lançamentos não funciona no Expo Go nem na versão web.
+- Ao alterar a configuração do plugin `expo-sqlite`, gere/instale novamente a development build.
 
 ## Pré-requisitos
 
 - [Node.js](https://nodejs.org) 22 (a versão está no arquivo `.nvmrc`)
 - [Git](https://git-scm.com)
-- Para testar no celular: o app **Expo Go** ([Android](https://play.google.com/store/apps/details?id=host.exp.exponent) / [iOS](https://apps.apple.com/app/expo-go/id982107779)), em uma versão compatível com o SDK 58
+- Para testar no celular: uma development build do app com suporte a SQLCipher
 - Opcional: [Docker](https://www.docker.com) para rodar a versão web sem instalar o Node
 
 Se você usa o [nvm](https://github.com/nvm-sh/nvm) (ou o [nvm-windows](https://github.com/coreybutler/nvm-windows)), selecione a versão certa do Node com:
@@ -48,11 +57,21 @@ No nvm-windows, use `nvm install 22` e `nvm use 22`.
    npx expo start
    ```
 
-4. Abra o app:
-   - **Celular:** com o Expo Go instalado, leia o QR Code exibido no terminal. O celular e o computador precisam estar na mesma rede Wi-Fi. Se a rede bloquear a conexão (comum em redes da faculdade), use `npx expo start --tunnel`.
-   - **Emulador Android:** com o emulador aberto, pressione `a` no terminal.
-   - **Simulador iOS (somente macOS):** pressione `i` no terminal.
-   - **Navegador:** pressione `w` no terminal ou rode `npx expo start --web`.
+4. Gere e instale a development build nativa:
+
+   ```bash
+   npx expo run:android
+   # ou, no macOS:
+   npx expo run:ios
+   ```
+
+5. Inicie o servidor e abra o app de desenvolvimento instalado:
+
+   ```bash
+   npx expo start
+   ```
+
+   Para instalar diretamente em um celular conectado, acrescente `--device` ao comando de build. O Expo Go não inclui a configuração SQLCipher exigida pelo app. A versão web pode ser usada para visualizar a interface, mas não salva lançamentos localmente.
 
 Se o app não abrir depois de trocar de branch ou atualizar dependências, limpe o cache:
 
@@ -79,9 +98,11 @@ O Docker serve apenas a versão web. Para desenvolver, use o passo a passo de [C
 |---|---|
 | `npx expo start` | Inicia o servidor de desenvolvimento |
 | `npx tsc --noEmit` | Verifica os tipos (TypeScript) |
-| `npx expo lint` | Roda o lint. Na primeira vez, cria a configuração do ESLint e instala as dependências necessárias |
+| `npx expo lint` | Roda o lint do projeto |
+| `npm test` | Executa os testes automatizados dos repositórios |
 | `npx expo install <pacote>` | Instala um pacote na versão compatível com o SDK. Use no lugar de `npm install <pacote>` |
 | `npx expo-doctor` | Verifica problemas de configuração e de versões das dependências |
+| `npx expo run:android` | Gera e instala a development build Android com SQLCipher |
 
 Antes de abrir um pull request, rode o typecheck e o lint.
 

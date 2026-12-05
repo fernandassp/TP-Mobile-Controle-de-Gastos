@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { AppText, Button, Card, CurrencyInput, Input } from '../../components';
 import { radius, useTheme } from '../../theme';
@@ -57,15 +57,15 @@ export function TransactionForm({
     () => categorias.filter((c) => !c.excluido && c.tipo === tipo),
     [categorias, tipo],
   );
-
-  useEffect(() => {
-    if (!categoriasFiltradas.some((c) => c.id === categoriaId)) {
-      setCategoriaId(categoriasFiltradas[0]?.id ?? '');
-    }
-  }, [categoriasFiltradas, categoriaId]);
+  const categoriaIdSelecionada = categoriasFiltradas.some((c) => c.id === categoriaId)
+    ? categoriaId
+    : (categoriasFiltradas[0]?.id ?? '');
 
   const handleSelectTipo = (novoTipo: TipoLancamento) => {
     setTipo(novoTipo);
+    if (novoTipo !== tipo) {
+      setCategoriaId(categorias.find((c) => !c.excluido && c.tipo === novoTipo)?.id ?? '');
+    }
     setErrors((prev) => ({ ...prev, categoriaId: undefined }));
   };
 
@@ -78,7 +78,7 @@ export function TransactionForm({
     if (!descricao.trim()) {
       nextErrors.descricao = 'Informe uma descrição para o lançamento.';
     }
-    if (!categoriaId) {
+    if (!categoriaIdSelecionada) {
       nextErrors.categoriaId = 'Escolha uma categoria.';
     }
     if (!dataIso.trim() || Number.isNaN(Date.parse(dataIso))) {
@@ -92,7 +92,7 @@ export function TransactionForm({
       tipo,
       valor,
       descricao: descricao.trim(),
-      categoriaId,
+      categoriaId: categoriaIdSelecionada,
       dataIso: new Date(dataIso).toISOString(),
     });
   };
@@ -175,7 +175,7 @@ return (
         ) : (
           <View style={styles.categoriesGrid}>
             {categoriasFiltradas.map((cat) => {
-              const selected = cat.id === categoriaId;
+              const selected = cat.id === categoriaIdSelecionada;
               return (
                 <Pressable
                   key={cat.id}
