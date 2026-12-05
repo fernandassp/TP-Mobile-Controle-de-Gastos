@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Platform, View, type ViewStyle } from 'react-native';
 import { AppText, ContentContainer, useToast } from '../components';
+import { useAuth } from '../context/AuthContext';
 import { TransactionForm, type TransactionFormValues } from '../features/transactions/TransactionForm';
 import { useLancamentos } from '../hooks/useLancamentos';
 import { lancamentoRepository } from '../repositories/lancamentoRepository';
@@ -10,6 +11,7 @@ import { useTheme } from '../theme';
 export function NewTransactionScreen() {
   const router = useRouter();
   const toast = useToast();
+  const { user } = useAuth();
   const { colors } = useTheme();
   const { categorias } = useLancamentos();
   const [saving, setSaving] = useState(false);
@@ -25,7 +27,8 @@ export function NewTransactionScreen() {
   const handleCreate = async (values: TransactionFormValues) => {
     setSaving(true);
     try {
-      await lancamentoRepository.criar({
+      if (!user) throw new Error('É necessário estar autenticado para criar um lançamento.');
+      await lancamentoRepository.criar(user.uid, {
         tipo: values.tipo,
         valor: values.valor,
         descricao: values.descricao,

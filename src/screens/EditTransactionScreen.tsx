@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Button, Platform, View, type ViewStyle } from 'react-native';
 import { AppText, ContentContainer, useToast } from '../components';
+import { useAuth } from '../context/AuthContext';
 import { TransactionForm, type TransactionFormValues } from '../features/transactions/TransactionForm';
 import { useLancamentos } from '../hooks/useLancamentos';
 import { lancamentoRepository } from '../repositories/lancamentoRepository';
@@ -15,13 +16,17 @@ interface EditTransactionScreenProps {
 export function EditTransactionScreen({ id }: EditTransactionScreenProps) {
   const router = useRouter();
   const toast = useToast();
+  const { user } = useAuth();
   const { colors } = useTheme();
   const { categorias } = useLancamentos();
 
   const [lancamento, setLancamento] = useState<Lancamento | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [completedRequest, setCompletedRequest] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const requestKey = `${user?.uid ?? 'signed-out'}:${id}`;
+  const loading = completedRequest !== requestKey;
 
   const webViewportStyle: ViewStyle =
     Platform.OS === 'web'
@@ -34,20 +39,27 @@ export function EditTransactionScreen({ id }: EditTransactionScreenProps) {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    lancamentoRepository
-      .obterPorId(id)
-      .then((item) => {
+    void (async () => {
+      try {
+        if (!user) throw new Error('É necessário estar autenticado para carregar este lançamento.');
+        const item = await lancamentoRepository.obterPorId(user.uid, id);
         if (!active) return;
         setLancamento(item);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+        setLoadError(null);
+      } catch (err: unknown) {
+        if (!active) return;
+        const message = err instanceof Error ? err.message : 'Não foi possível carregar o lançamento.';
+        setLoadError(message);
+        toast.error(message);
+      } finally {
+        if (active) setCompletedRequest(requestKey);
+      }
+    })();
+
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, requestKey, user, toast]);
 
   const navigateAfterAction = () => {
     if (router.canGoBack()) {
@@ -60,7 +72,8 @@ export function EditTransactionScreen({ id }: EditTransactionScreenProps) {
   const handleUpdate = async (values: TransactionFormValues) => {
     setSaving(true);
     try {
-      await lancamentoRepository.atualizar(id, {
+      if (!user) throw new Error('É necessário estar autenticado para atualizar um lançamento.');
+      await lancamentoRepository.atualizar(user.uid, id, {
         tipo: values.tipo,
         valor: values.valor,
         descricao: values.descricao,
@@ -80,7 +93,8 @@ export function EditTransactionScreen({ id }: EditTransactionScreenProps) {
   const performDelete = async () => {
     setDeleting(true);
     try {
-      await lancamentoRepository.excluir(id);
+      if (!user) throw new Error('É necessário estar autenticado para excluir um lançamento.');
+      await lancamentoRepository.excluir(user.uid, id);
       toast.success('Lançamento excluído.');
       navigateAfterAction();
     } catch (err) {
@@ -130,7 +144,7 @@ export function EditTransactionScreen({ id }: EditTransactionScreenProps) {
       <View style={[{ flex: 1, backgroundColor: colors.bg }, webViewportStyle]}>
         <ContentContainer style={{ flex: 1, backgroundColor: colors.bg }}>
           <View style={{ padding: 16, gap: 12 }}>
-            <AppText variant="h2">Lançamento não encontrado.</AppText>
+            <AppText variant="h2">{loadError ?? 'Lançamento não encontrado.'}</AppText>
             <Button title="Voltar ao início" onPress={() => router.replace('/')} />
           </View>
         </ContentContainer>
