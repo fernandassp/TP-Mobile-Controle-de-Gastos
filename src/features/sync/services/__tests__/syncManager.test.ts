@@ -34,6 +34,8 @@ describe('syncManager', () => {
 
     jest.mocked(syncPendingLaunches).mockResolvedValue({
       enviados: 0,
+      recebidos: 0,
+      conflitos: 0,
       falhas: 0,
       pendentes: 0,
     });
@@ -92,11 +94,15 @@ describe('syncManager', () => {
   jest.mocked(syncPendingLaunches)
     .mockResolvedValueOnce({
       enviados: 0,
+      recebidos: 0,
+      conflitos: 0,
       falhas: 1,
       pendentes: 1,
     })
     .mockResolvedValue({
       enviados: 1,
+      recebidos: 0,
+      conflitos: 0,
       falhas: 0,
       pendentes: 0,
     });
@@ -115,6 +121,8 @@ test('deve cancelar nova tentativa ao parar o gerenciador', async () => {
 
   jest.mocked(syncPendingLaunches).mockResolvedValue({
     enviados: 0,
+    recebidos: 0,
+    conflitos: 0,
     falhas: 1,
     pendentes: 1,
   });
@@ -137,6 +145,8 @@ test('deve cancelar nova tentativa quando perder conexão', async () => {
 
   jest.mocked(syncPendingLaunches).mockResolvedValue({
     enviados: 0,
+    recebidos: 0,
+    conflitos: 0,
     falhas: 1,
     pendentes: 1,
   });
@@ -163,6 +173,8 @@ test('deve respeitar o limite de três novas tentativas', async () => {
 
   jest.mocked(syncPendingLaunches).mockResolvedValue({
     enviados: 0,
+    recebidos: 0,
+    conflitos: 0,
     falhas: 1,
     pendentes: 1,
   });

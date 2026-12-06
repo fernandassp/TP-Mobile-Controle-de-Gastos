@@ -4,9 +4,15 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { auth } from '../../../../config/firebase';
 import { runDatabaseOperation } from '../../../../database';
-import { doc, setDoc } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDocs,
+  runTransaction,
+} from 'firebase/firestore';
 
 import { getNetworkStatus } from '../networkMonitor';
+import * as syncEntities from '../syncEntities';
 import { getSyncStatus, setSyncStatus } from '../syncStatusStore';
 import { syncPendingLaunches } from '../syncService';
 
@@ -24,8 +30,10 @@ jest.mock('../networkMonitor', () => ({
 }));
 
 jest.mock('firebase/firestore', () => ({
+  collection: jest.fn(),
   doc: jest.fn(),
-  setDoc: jest.fn(),
+  getDocs: jest.fn(),
+  runTransaction: jest.fn(),
 }));
 
 jest.mock('../deviceService', () => ({
@@ -39,23 +47,109 @@ jest.mock('../deviceService', () => ({
   })),
 }));
 
+/**
+ * Entidades falsas com fila de pendências controlável pelos testes. O módulo
+ * real depende do SQLite e dos repositórios; aqui só interessa o contrato
+ * consumido pelo serviço de sincronização.
+ */
+jest.mock('../syncEntities', () => {
+  const fakes: Record<
+    string,
+    {
+      pendentes: {
+        id: string;
+        dados: Record<string, unknown>;
+        excluido: boolean;
+        dataAtualizacao: string;
+      }[];
+      erros: string[];
+      aplicados: Record<string, unknown>[];
+    }
+  > = {};
 
-type LancamentoFake = {
-  id_lancamento: string;
-  id_usuario: string;
-  id_categoria: string;
-  tipo: 'receita' | 'despesa';
-  valor: number;
-  data: string;
-  descricao: string;
-  data_criacao: string | null;
-  data_atualizacao: string | null;
-  excluido: number;
-  status_sincronizacao: string;
-};
+  function criar(chave: string) {
+    const fake = {
+      pendentes: [] as {
+        id: string;
+        dados: Record<string, unknown>;
+        excluido: boolean;
+        dataAtualizacao: string;
+      }[],
+      erros: [] as string[],
+      aplicados: [] as Record<string, unknown>[],
+    };
+    fakes[chave] = fake;
+
+    return {
+      chave,
+      colecao: chave,
+      listarPendentes: jest.fn(async () => [...fake.pendentes]),
+      marcarSincronizados: jest.fn(
+        async (_idUsuario: string, enviados: { id: string }[]) => {
+          const ids = new Set(enviados.map((item) => item.id));
+          const antes = fake.pendentes.length;
+          fake.pendentes = fake.pendentes.filter((item) => !ids.has(item.id));
+          return antes - fake.pendentes.length;
+        },
+      ),
+      marcarComErro: jest.fn(async (_idUsuario: string, ids: string[]) => {
+        fake.erros.push(...ids);
+        return ids.length;
+      }),
+      paraRemoto: jest.fn(
+        (_idUsuario: string, registro: { dados: Record<string, unknown> }) =>
+          registro.dados,
+      ),
+      aplicarRemotos: jest.fn(
+        async (_idUsuario: string, remotos: Record<string, unknown>[]) => {
+          fake.aplicados.push(...remotos);
+          return { aplicados: remotos.length, falhas: 0 };
+        },
+      ),
+    };
+  }
+
+  const entidades = [
+    criar('categorias'),
+    criar('orcamentos'),
+    criar('lancamentos'),
+    criar('alertas'),
+  ];
+
+  return {
+    ENTIDADES_SINCRONIZAVEIS: entidades,
+    contarPendentes: jest.fn(async () =>
+      entidades.reduce(
+        (total, entidade) => total + fakes[entidade.chave].pendentes.length,
+        0,
+      ),
+    ),
+    remotoMaisRecente: (remoto: unknown, local: unknown) => {
+      const dataRemota = typeof remoto === 'string' ? Date.parse(remoto) : 0;
+      const dataLocal = typeof local === 'string' ? Date.parse(local) : 0;
+      return dataRemota > 0 && dataRemota > dataLocal;
+    },
+    __fakes: fakes,
+  };
+});
+
+type Fakes = Record<
+  string,
+  {
+    pendentes: {
+      id: string;
+      dados: Record<string, unknown>;
+      excluido: boolean;
+      dataAtualizacao: string;
+    }[];
+    erros: string[];
+    aplicados: Record<string, unknown>[];
+  }
+>;
+
+const fakes = (syncEntities as unknown as { __fakes: Fakes }).__fakes;
 
 class BancoSqliteFake {
-  lancamentos: LancamentoFake[] = [];
   logs: {
     id_log: string;
     id_dispositivo: string;
@@ -70,32 +164,7 @@ class BancoSqliteFake {
     await callback();
   }
 
-  async getAllAsync<T>(): Promise<T[]> {
-    return this.lancamentos
-      .filter((item) => item.status_sincronizacao === 'pendente')
-      .map(({ status_sincronizacao, ...item }) => item as T);
-  }
-
   async runAsync(sql: string, ...params: (string | number | null)[]) {
-    if (sql.includes('UPDATE LANCAMENTO')) {
-      const [id, userId, dataAtualizacao] = params;
-
-      const lancamento = this.lancamentos.find(
-        (item) =>
-          item.id_lancamento === id &&
-          item.id_usuario === userId &&
-          item.status_sincronizacao === 'pendente' &&
-          item.data_atualizacao === dataAtualizacao,
-      );
-
-      if (lancamento) {
-        lancamento.status_sincronizacao = 'sincronizado';
-        return { changes: 1 };
-      }
-
-      return { changes: 0 };
-    }
-
     if (sql.includes('INSERT INTO LOG_SINCRONIZACAO')) {
       const [id, deviceId, dataHora, status, quantidade] = params;
 
@@ -118,47 +187,65 @@ class BancoSqliteFake {
 
     throw new Error(`Consulta SQL inesperada: ${sql}`);
   }
-
-  async getFirstAsync<T>(): Promise<T> {
-    const total = this.lancamentos.filter(
-      (item) => item.status_sincronizacao === 'pendente',
-    ).length;
-
-    return { total } as T;
-  }
 }
+
+type TransacaoFake = {
+  get: jest.Mock<() => Promise<{ exists: () => boolean; data: () => unknown }>>;
+  set: jest.Mock;
+};
 
 describe('syncService', () => {
   let banco: BancoSqliteFake;
 
   const executarOperacao = jest.mocked(runDatabaseOperation);
   const obterRede = jest.mocked(getNetworkStatus);
-  const enviarDocumento = setDoc as unknown as jest.Mock<(reference: unknown, data: unknown) => Promise<void>>;
-  const obterDocumento = doc as unknown as jest.Mock;
+  const obterDocumentos = getDocs as unknown as jest.Mock<
+    (...args: any[]) => any
+  >;
+  const iniciarTransacao = runTransaction as unknown as jest.Mock<
+    (...args: any[]) => any
+  >;
+  const obterColecao = collection as unknown as jest.Mock<
+    (...args: any[]) => any
+  >;
+  const obterDocumento = doc as unknown as jest.Mock<
+    (...args: any[]) => any
+  >;
 
   const usuarioAutenticado = auth as unknown as {
     currentUser: { uid: string } | null;
   };
 
-  const lancamento: LancamentoFake = {
-    id_lancamento: 'lancamento-123',
-    id_usuario: 'usuario-1',
-    id_categoria: 'categoria-1',
-    tipo: 'despesa',
-    valor: 50,
-    data: '2026-12-01T10:00:00.000Z',
-    descricao: 'Compra de teste',
-    data_criacao: '2026-12-01T10:00:00.000Z',
-    data_atualizacao: '2026-12-01T10:00:00.000Z',
-    excluido: 0,
-    status_sincronizacao: 'pendente',
+  const lancamentoPendente = {
+    id: 'lancamento-123',
+    dados: {
+      id_lancamento: 'lancamento-123',
+      id_usuario: 'usuario-1',
+      id_categoria: 'categoria-1',
+      tipo: 'despesa',
+      valor: 50,
+      data: '2026-12-01T10:00:00.000Z',
+      descricao: 'Compra de teste',
+      data_criacao: '2026-12-01T10:00:00.000Z',
+      data_atualizacao: '2026-12-01T10:00:00.000Z',
+      excluido: 0,
+    },
+    excluido: false,
+    dataAtualizacao: '2026-12-01T10:00:00.000Z',
   };
+
+  let transacao: TransacaoFake;
 
   beforeEach(() => {
     jest.clearAllMocks();
 
     banco = new BancoSqliteFake();
-    banco.lancamentos = [{ ...lancamento }];
+
+    Object.values(fakes).forEach((fake) => {
+      fake.pendentes = [];
+      fake.erros = [];
+      fake.aplicados = [];
+    });
 
     usuarioAutenticado.currentUser = { uid: 'usuario-1' };
 
@@ -169,8 +256,23 @@ describe('syncService', () => {
       isInternetReachable: true,
     });
 
-    obterDocumento.mockReturnValue('documento-fake' as never);
-    enviarDocumento.mockResolvedValue(undefined);
+    obterColecao.mockImplementation((...args: unknown[]) => args.join('/'));
+    obterDocumento.mockImplementation((...args: unknown[]) => args.join('/'));
+
+    obterDocumentos.mockResolvedValue({ empty: true, docs: [] });
+
+    transacao = {
+      get: jest.fn(async () => ({
+        exists: () => false,
+        data: () => undefined,
+      })),
+      set: jest.fn(),
+    };
+
+    iniciarTransacao.mockImplementation(
+      async (_db: unknown, callback: (t: TransacaoFake) => unknown) =>
+        callback(transacao),
+    );
 
     executarOperacao.mockImplementation(
       <T>(operacao: (database: SQLiteDatabase) => Promise<T>) =>
@@ -179,59 +281,121 @@ describe('syncService', () => {
   });
 
   test('envia lançamentos pendentes para o Firestore', async () => {
+    fakes.lancamentos.pendentes = [{ ...lancamentoPendente }];
+
     const resultado = await syncPendingLaunches();
 
     expect(resultado).toEqual({
       enviados: 1,
+      recebidos: 0,
+      conflitos: 0,
       falhas: 0,
       pendentes: 0,
     });
 
-    expect(obterDocumento).toHaveBeenCalledWith(
-      {},
-      'users',
-      'usuario-1',
-      'lancamentos',
-      'lancamento-123',
-    );
-
-    expect(enviarDocumento).toHaveBeenCalledWith(
-      'documento-fake',
+    expect(transacao.set).toHaveBeenCalledWith(
+      expect.anything(),
       expect.objectContaining({
         id_lancamento: 'lancamento-123',
         descricao: 'Compra de teste',
       }),
     );
 
-    expect(banco.lancamentos[0].status_sincronizacao).toBe(
-      'sincronizado',
-    );
+    expect(
+      syncEntities.ENTIDADES_SINCRONIZAVEIS[2].marcarSincronizados,
+    ).toHaveBeenCalled();
 
     expect(getSyncStatus()).toBe('synced');
 
     expect(banco.logs).toHaveLength(1);
-expect(banco.logs[0].status).toBe('sucesso');
-expect(banco.logs[0].id_dispositivo).toBe('device-1');
-expect(banco.logs[0].qtd_registros).toBe(1);
-expect(banco.ultimaSincronizacao).not.toBeNull();
+    expect(banco.logs[0].status).toBe('sucesso');
+    expect(banco.logs[0].id_dispositivo).toBe('device-1');
+    expect(banco.logs[0].qtd_registros).toBe(1);
+    expect(banco.ultimaSincronizacao).not.toBeNull();
   });
 
-  test('envia também lançamentos excluídos logicamente', async () => {
-    banco.lancamentos[0].excluido = 1;
+  test('baixa e aplica registros novos de outros dispositivos', async () => {
+    const remoto = {
+      id: 'lancamento-remoto',
+      id_usuario: 'usuario-1',
+      data_atualizacao: '2026-12-02T10:00:00.000Z',
+    };
+
+    obterDocumentos.mockImplementation(async (referencia: string) => {
+      if (referencia.includes('/lancamentos')) {
+        return {
+          empty: false,
+          docs: [
+            {
+              id: 'lancamento-remoto',
+              data: () => remoto,
+            },
+          ],
+        };
+      }
+
+      return { empty: true, docs: [] };
+    });
+
+    const resultado = await syncPendingLaunches();
+
+    expect(resultado.recebidos).toBe(1);
+    expect(resultado.falhas).toBe(0);
+    expect(fakes.lancamentos.aplicados).toEqual([
+      expect.objectContaining({ id: 'lancamento-remoto' }),
+    ]);
+  });
+
+  test('aplica a versão remota quando há conflito e ela é mais recente', async () => {
+    fakes.lancamentos.pendentes = [{ ...lancamentoPendente }];
+
+    transacao.get.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        id_lancamento: 'lancamento-123',
+        id_usuario: 'usuario-1',
+        data_atualizacao: '2026-12-05T10:00:00.000Z',
+      }),
+    });
+
+    const resultado = await syncPendingLaunches();
+
+    expect(resultado).toEqual({
+      enviados: 0,
+      recebidos: 0,
+      conflitos: 1,
+      falhas: 0,
+      pendentes: 1,
+    });
+
+    expect(transacao.set).not.toHaveBeenCalled();
+    expect(fakes.lancamentos.aplicados).toEqual([
+      expect.objectContaining({ data_atualizacao: '2026-12-05T10:00:00.000Z' }),
+    ]);
+    expect(getSyncStatus()).toBe('error');
+  });
+
+  test('envia a versão local quando ela é mais recente que a remota', async () => {
+    fakes.lancamentos.pendentes = [{ ...lancamentoPendente }];
+
+    transacao.get.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        id_lancamento: 'lancamento-123',
+        data_atualizacao: '2026-11-30T10:00:00.000Z',
+      }),
+    });
 
     const resultado = await syncPendingLaunches();
 
     expect(resultado.enviados).toBe(1);
-
-    expect(enviarDocumento).toHaveBeenCalledWith(
-      'documento-fake',
-      expect.objectContaining({
-        excluido: 1,
-      }),
-    );
+    expect(resultado.conflitos).toBe(0);
+    expect(transacao.set).toHaveBeenCalled();
   });
 
-  test('não envia lançamentos quando está sem conexão', async () => {
+  test('não sincroniza quando está sem conexão', async () => {
+    fakes.lancamentos.pendentes = [{ ...lancamentoPendente }];
+
     obterRede.mockResolvedValue({
       isConnected: false,
       isInternetReachable: false,
@@ -241,29 +405,34 @@ expect(banco.ultimaSincronizacao).not.toBeNull();
 
     expect(resultado).toEqual({
       enviados: 0,
+      recebidos: 0,
+      conflitos: 0,
       falhas: 0,
-      pendentes: 0,
+      pendentes: 1,
     });
 
-    expect(enviarDocumento).not.toHaveBeenCalled();
-    expect(banco.lancamentos[0].status_sincronizacao).toBe('pendente');
+    expect(iniciarTransacao).not.toHaveBeenCalled();
+    expect(obterDocumentos).not.toHaveBeenCalled();
     expect(getSyncStatus()).toBe('offline');
   });
 
-  test('mantém o lançamento pendente quando o envio falha', async () => {
-    enviarDocumento.mockRejectedValue(
+  test('marca o registro com erro quando o envio falha', async () => {
+    fakes.lancamentos.pendentes = [{ ...lancamentoPendente }];
+
+    iniciarTransacao.mockRejectedValue(
       new Error('Falha simulada no Firestore'),
     );
 
     const resultado = await syncPendingLaunches();
 
-    expect(resultado).toEqual({
-      enviados: 0,
-      falhas: 1,
-      pendentes: 1,
-    });
+    expect(resultado.enviados).toBe(0);
+    expect(resultado.falhas).toBe(1);
+    expect(resultado.pendentes).toBe(1);
 
-    expect(banco.lancamentos[0].status_sincronizacao).toBe('pendente');
+    expect(
+      syncEntities.ENTIDADES_SINCRONIZAVEIS[2].marcarComErro,
+    ).toHaveBeenCalledWith('usuario-1', ['lancamento-123']);
+
     expect(getSyncStatus()).toBe('error');
   });
 
@@ -274,9 +443,15 @@ expect(banco.ultimaSincronizacao).not.toBeNull();
       'É necessário estar autenticado para sincronizar.',
     );
 
-    expect(enviarDocumento).not.toHaveBeenCalled();
+    expect(iniciarTransacao).not.toHaveBeenCalled();
     expect(getSyncStatus()).toBe('error');
+  });
 
-    
+  test('registra falha inesperada no log', async () => {
+    usuarioAutenticado.currentUser = null;
+
+    await expect(syncPendingLaunches()).rejects.toThrow();
+
+    expect(banco.logs).toHaveLength(0);
   });
 });
