@@ -24,6 +24,7 @@ interface HomeScreenProps {
   onPressTransaction?: (id: string) => void;
   onPressNewTransaction?: () => void;
   onPressBudgets?: () => void;
+  
 }
 
 function iniciais(nome: string): string {
@@ -135,6 +136,14 @@ export default function HomeScreen({
         </View>
 
         <ContentContainer style={styles.body}>
+          <Button title="Adicionar receita ou despesa"
+    icon={<Ionicons name="add-circle-outline" size={20} color={colors.onPrimary} />}
+    onPress={onPressNewTransaction}
+  />
+
+
+
+
           {/* Estado de primeira vez */}
           {primeiraVez ? (
             <Card style={styles.firstTime}>
@@ -154,6 +163,7 @@ export default function HomeScreen({
               />
             </Card>
           ) : null}
+          
 
           {/* Saldo negativo */}
           {negativo ? (

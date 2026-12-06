@@ -36,6 +36,7 @@ export default function Index() {
       onPressSeeAll={() => router.navigate('/lancamentos')}
       onPressBudgets={() => router.navigate('/orcamentos')}
       onPressAlert={() => router.navigate('/orcamentos')}
+      onPressNewTransaction={() => router.push('/lancamento/novo')}
     />
   );
 }
