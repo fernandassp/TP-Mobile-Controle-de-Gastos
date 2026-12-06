@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { ToastProvider } from '../components';
 import { useTheme } from '../theme';
+import { SyncManager } from '../features/sync/components/SyncManager';
 
 function AuthGuard() {
   const { user, loading, hasCompletedOnboarding } = useAuth();
@@ -45,6 +46,7 @@ export default function RootLayout() {
       <ToastProvider>
         <AuthProvider>
           <AuthGuard />
+          <SyncManager />
         </AuthProvider>
       </ToastProvider>
     </SafeAreaProvider>

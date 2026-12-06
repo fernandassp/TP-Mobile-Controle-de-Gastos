@@ -1,7 +1,8 @@
 export type Device = {
   id: string;
   userId: string;
+  name: string;
   platform: 'android' | 'ios' | 'web';
-  createdAt: string;
+  osVersion: string;
   lastSyncAt: string | null;
 };

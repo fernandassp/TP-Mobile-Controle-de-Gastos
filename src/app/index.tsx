@@ -41,6 +41,8 @@ export default function Index() {
         ultimoNaoLido ? { titulo: ultimoNaoLido.titulo, mensagem: ultimoNaoLido.alerta.mensagem } : undefined
       }
       onPressAlert={() => router.navigate('/orcamentos/alertas')}
+      onPressAlert={() => router.navigate('/orcamentos')}
+      onPressNewTransaction={() => router.push('/lancamento/novo')}
     />
   );
 }
