@@ -24,6 +24,7 @@ interface HomeScreenProps {
   onPressTransaction?: (id: string) => void;
   onPressNewTransaction?: () => void;
   onPressBudgets?: () => void;
+  onPressCategories?: () => void;
   
 }
 
@@ -45,6 +46,7 @@ export default function HomeScreen({
   onPressTransaction,
   onPressNewTransaction,
   onPressBudgets,
+  onPressCategories,
 }: HomeScreenProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -264,6 +266,22 @@ export default function HomeScreen({
                 </AppText>
               </View>
             )}
+
+            {onPressCategories ? (
+              <Pressable
+                onPress={onPressCategories}
+                accessibilityRole="link"
+                accessibilityLabel="Gerenciar categorias"
+                hitSlop={8}
+                style={[styles.categoryLink, { borderTopColor: colors.border }]}
+              >
+                <Ionicons name="pricetags-outline" size={18} color={colors.primaryText} />
+                <AppText variant="bodyStrong" color="primaryText" style={styles.flex}>
+                  Gerenciar categorias
+                </AppText>
+                <Ionicons name="chevron-forward" size={18} color={colors.icon} />
+              </Pressable>
+            ) : null}
           </Card>
 
           {/* Últimos lançamentos */}
@@ -341,6 +359,14 @@ const styles = StyleSheet.create({
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 32 },
   swatch: { width: 12, height: 12, borderRadius: 4, borderWidth: 1 },
   legendPct: { fontWeight: '600' },
+  categoryLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   recentCard: { paddingBottom: 6 },
   recentHeader: { marginBottom: 0 },
   footer: { textAlign: 'center', marginTop: 4 },

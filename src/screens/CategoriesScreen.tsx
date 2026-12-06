@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -16,6 +17,7 @@ const TIPOS: { id: TipoLancamento; label: string }[] = [
 
 export default function CategoriesScreen() {
   const { colors } = useTheme();
+  const router = useRouter();
   const toast = useToast();
   const { categorias, salvar, excluir } = useCategorias();
   const [tipo, setTipo] = useState<TipoLancamento>('despesa');
@@ -70,7 +72,20 @@ export default function CategoriesScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.titleRow}>
-          <AppText variant="h1">Categorias</AppText>
+          <View style={styles.titleLeft}>
+            {router.canGoBack() ? (
+              <Pressable
+                onPress={() => router.back()}
+                accessibilityRole="button"
+                accessibilityLabel="Voltar"
+                hitSlop={8}
+                style={styles.back}
+              >
+                <Ionicons name="chevron-back" size={24} color={colors.title} />
+              </Pressable>
+            ) : null}
+            <AppText variant="h1">Categorias</AppText>
+          </View>
           <Chip role="button" icon="add" label="Nova" height={44} onPress={abrirNova} />
         </View>
 
@@ -142,7 +157,9 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   flex: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 20, paddingBottom: 24, width: '100%', maxWidth: 600, alignSelf: 'center', gap: 14 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  titleLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
+  back: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', marginLeft: -8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   section: { marginHorizontal: 4, marginTop: 6, marginBottom: -6 },
   listCard: { paddingVertical: 0 },
