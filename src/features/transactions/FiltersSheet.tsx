@@ -39,7 +39,7 @@ export function FiltersSheet({ visible, filtros, categorias, onApply, onClose }:
   }
 
   // Só mostra categorias compatíveis com o tipo escolhido na tela.
-  const disponiveis = categorias.filter((c) => filtros.tipo === 'todos' || c.tipo === filtros.tipo);
+  const disponiveis = categorias.filter((c) => !c.excluido && (filtros.tipo === 'todos' || c.tipo === filtros.tipo));
 
   const alternarCategoria = (id: string) =>
     setRascunho((r) => ({

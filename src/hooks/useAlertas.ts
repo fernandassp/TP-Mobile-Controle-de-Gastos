@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { avaliarAlertas, tituloDoAlerta } from '../features/alertas/rules';
 import { alertaRepository } from '../repositories/alertaRepository';
 import { orcamentoRepository } from '../repositories/orcamentoRepository';
@@ -24,20 +25,28 @@ interface UseAlertasResult {
 }
 
 export function useAlertas(): UseAlertasResult {
+  const { user } = useAuth();
+  const userId = user?.uid;
   const { lancamentos } = useLancamentos();
   const { categoriasPorId } = useCategorias();
 
-  const carregarOrcamentos = useCallback(() => orcamentoRepository.listar(), []);
+  const carregarOrcamentos = useCallback(
+    () => (userId ? orcamentoRepository.listar(userId) : Promise.resolve([] as Orcamento[])),
+    [userId],
+  );
   const { dados: orcamentos } = useObservado(orcamentoRepository, carregarOrcamentos, [] as Orcamento[]);
-  const carregarAlertas = useCallback(() => alertaRepository.listar(), []);
+  const carregarAlertas = useCallback(
+    () => (userId ? alertaRepository.listar(userId) : Promise.resolve([] as Alerta[])),
+    [userId],
+  );
   const { dados: alertas, loading } = useObservado(alertaRepository, carregarAlertas, [] as Alerta[]);
 
   useEffect(() => {
-    if (categoriasPorId.size === 0) return;
+    if (!userId || categoriasPorId.size === 0) return;
     for (const dados of avaliarAlertas(orcamentos, lancamentos, categoriasPorId)) {
-      void alertaRepository.criarSeNaoExistir(dados);
+      alertaRepository.criarSeNaoExistir(userId, dados).catch(() => undefined);
     }
-  }, [orcamentos, lancamentos, categoriasPorId]);
+  }, [userId, orcamentos, lancamentos, categoriasPorId]);
 
   const itens = useMemo(() => {
     const orcamentosPorId = new Map(orcamentos.map((o) => [o.id, o]));
@@ -54,8 +63,15 @@ export function useAlertas(): UseAlertasResult {
   const naoLidos = itens.filter((i) => !i.alerta.lido).length;
   const ultimoNaoLido = itens.find((i) => !i.alerta.lido);
 
-  const marcarComoLido = useCallback((id: string) => alertaRepository.marcarComoLido(id), []);
-  const marcarTodosComoLidos = useCallback(() => alertaRepository.marcarTodosComoLidos(), []);
+  const marcarComoLido = useCallback(
+    async (id: string) => {
+      if (userId) await alertaRepository.marcarComoLido(userId, id);
+    },
+    [userId],
+  );
+  const marcarTodosComoLidos = useCallback(async () => {
+    if (userId) await alertaRepository.marcarTodosComoLidos(userId);
+  }, [userId]);
 
   return { itens, naoLidos, ultimoNaoLido, loading, marcarComoLido, marcarTodosComoLidos };
 }

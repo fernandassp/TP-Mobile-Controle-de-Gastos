@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react';
+import { useAuth } from '../context/AuthContext';
 import { temErros } from '../features/categorias/rules';
 import {
   calcularUso,
@@ -29,9 +30,15 @@ interface UseOrcamentosResult {
 }
 
 export function useOrcamentos(mes: MesReferencia): UseOrcamentosResult {
+  const { user } = useAuth();
+  const userId = user?.uid;
   const { lancamentos } = useLancamentos();
   const { categoriasPorId } = useCategorias();
-  const carregar = useCallback(() => orcamentoRepository.listar(mes), [mes]);
+
+  const carregar = useCallback(
+    () => (userId ? orcamentoRepository.listar(userId, mes) : Promise.resolve([] as Orcamento[])),
+    [userId, mes],
+  );
   const { dados: orcamentos, loading } = useObservado(orcamentoRepository, carregar, [] as Orcamento[]);
 
   const itens = useMemo(
@@ -51,17 +58,25 @@ export function useOrcamentos(mes: MesReferencia): UseOrcamentosResult {
 
   const salvar = useCallback(
     async (dados: DadosOrcamento, id?: string) => {
-      const doMes = dados.mesReferencia === mes ? orcamentos : await orcamentoRepository.listar(dados.mesReferencia);
+      if (!userId) throw new Error('É necessário estar autenticado.');
+      const doMes =
+        dados.mesReferencia === mes ? orcamentos : await orcamentoRepository.listar(userId, dados.mesReferencia);
       const erros = validarOrcamento(dados, categoriasPorId.get(dados.categoriaId), doMes, id);
       if (temErros(erros)) return erros;
-      if (id) await orcamentoRepository.atualizar(id, dados);
-      else await orcamentoRepository.criar(dados);
+      if (id) await orcamentoRepository.atualizar(userId, id, dados);
+      else await orcamentoRepository.criar(userId, dados);
       return {};
     },
-    [mes, orcamentos, categoriasPorId],
+    [userId, mes, orcamentos, categoriasPorId],
   );
 
-  const excluir = useCallback((id: string) => orcamentoRepository.excluir(id), []);
+  const excluir = useCallback(
+    async (id: string) => {
+      if (!userId) throw new Error('É necessário estar autenticado.');
+      await orcamentoRepository.excluir(userId, id);
+    },
+    [userId],
+  );
 
   return { itens, totalLimite, totalGasto, loading, salvar, excluir };
 }

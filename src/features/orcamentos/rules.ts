@@ -78,8 +78,8 @@ export function validarOrcamento(
 
   if (!(dados.valorLimite > 0)) erros.valorLimite = 'Informe um limite maior que zero.';
 
-  if (!Number.isInteger(dados.percentualAlerta) || dados.percentualAlerta < 1 || dados.percentualAlerta > 100) {
-    erros.percentualAlerta = 'O alerta deve ficar entre 1% e 100%.';
+  if (!PERCENTUAIS_ALERTA.includes(dados.percentualAlerta)) {
+    erros.percentualAlerta = `Escolha um aviso de ${PERCENTUAIS_ALERTA.join('%, ')}%.`;
   }
   return erros;
 }

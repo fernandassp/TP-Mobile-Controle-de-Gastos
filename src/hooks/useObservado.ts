@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Observavel } from '../repositories/memory';
+import type { Observavel } from '../repositories/base';
 
 export function useObservado<T>(fonte: Observavel, carregar: () => Promise<T>, inicial: T) {
   const [dados, setDados] = useState<T>(inicial);

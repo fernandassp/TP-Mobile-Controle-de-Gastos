@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { DEFAULT_CATEGORIES } from '../constants/categories';
 
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 
 const INITIAL_SCHEMA = `
 CREATE TABLE IF NOT EXISTS USUARIO (
@@ -98,7 +98,98 @@ CREATE INDEX IF NOT EXISTS idx_categoria_usuario
   ON CATEGORIA (id_usuario);
 `;
 
-export async function migrateDatabase(database: SQLiteDatabase): Promise<void> {
+const SCHEMA_V2 = `
+ALTER TABLE CATEGORIA ADD COLUMN data_atualizacao TEXT;
+UPDATE CATEGORIA SET data_atualizacao = datetime('now') WHERE data_atualizacao IS NULL;
+
+CREATE TABLE ORCAMENTO_V1 AS SELECT * FROM ORCAMENTO;
+CREATE TABLE ALERTA_V1 AS SELECT * FROM ALERTA;
+DROP TABLE ALERTA;
+DROP TABLE ORCAMENTO;
+
+CREATE TABLE ORCAMENTO (
+  id_orcamento TEXT PRIMARY KEY NOT NULL,
+  id_usuario TEXT NOT NULL,
+  id_categoria TEXT NOT NULL,
+  mes_referencia TEXT NOT NULL,
+  valor_limite REAL NOT NULL CHECK (valor_limite > 0),
+  percentual_alerta INTEGER NOT NULL DEFAULT 80 CHECK (percentual_alerta IN (50, 70, 80, 90)),
+  data_atualizacao TEXT NOT NULL DEFAULT (datetime('now')),
+  excluido INTEGER NOT NULL DEFAULT 0 CHECK (excluido IN (0, 1)),
+  status_sincronizacao TEXT NOT NULL DEFAULT 'pendente'
+    CHECK (status_sincronizacao IN ('pendente', 'sincronizado', 'erro')),
+  FOREIGN KEY (id_usuario) REFERENCES USUARIO (id_usuario) ON DELETE CASCADE,
+  FOREIGN KEY (id_categoria) REFERENCES CATEGORIA (id_categoria)
+);
+
+CREATE TABLE ALERTA (
+  id_alerta TEXT PRIMARY KEY NOT NULL,
+  id_orcamento TEXT NOT NULL,
+  nivel TEXT NOT NULL CHECK (nivel IN ('alerta', 'limite')),
+  data_hora TEXT NOT NULL DEFAULT (datetime('now')),
+  percentual_atingido INTEGER NOT NULL,
+  mensagem TEXT NOT NULL,
+  lido INTEGER NOT NULL DEFAULT 0 CHECK (lido IN (0, 1)),
+  data_atualizacao TEXT NOT NULL DEFAULT (datetime('now')),
+  status_sincronizacao TEXT NOT NULL DEFAULT 'pendente'
+    CHECK (status_sincronizacao IN ('pendente', 'sincronizado', 'erro')),
+  UNIQUE (id_orcamento, nivel),
+  FOREIGN KEY (id_orcamento) REFERENCES ORCAMENTO (id_orcamento) ON DELETE CASCADE
+);
+
+INSERT INTO ORCAMENTO
+  (id_orcamento, id_usuario, id_categoria, mes_referencia, valor_limite, percentual_alerta, excluido, status_sincronizacao)
+SELECT id_orcamento, id_usuario, id_categoria, mes_referencia, valor_limite, percentual_alerta, excluido, status_sincronizacao
+FROM ORCAMENTO_V1;
+
+INSERT OR IGNORE INTO ALERTA
+  (id_alerta, id_orcamento, nivel, data_hora, percentual_atingido, mensagem, lido, status_sincronizacao)
+SELECT id_alerta, id_orcamento,
+  CASE WHEN percentual_atingido >= 100 THEN 'limite' ELSE 'alerta' END,
+  data_hora, percentual_atingido, mensagem, lido, status_sincronizacao
+FROM ALERTA_V1;
+
+DROP TABLE ALERTA_V1;
+DROP TABLE ORCAMENTO_V1;
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_orcamento_categoria_mes
+  ON ORCAMENTO (id_usuario, id_categoria, mes_referencia) WHERE excluido = 0;
+CREATE INDEX IF NOT EXISTS idx_orcamento_usuario_mes
+  ON ORCAMENTO (id_usuario, mes_referencia);
+CREATE INDEX IF NOT EXISTS idx_orcamento_sync
+  ON ORCAMENTO (status_sincronizacao) WHERE status_sincronizacao <> 'sincronizado';
+CREATE INDEX IF NOT EXISTS idx_categoria_sync
+  ON CATEGORIA (status_sincronizacao) WHERE status_sincronizacao <> 'sincronizado';
+CREATE INDEX IF NOT EXISTS idx_alerta_sync
+  ON ALERTA (status_sincronizacao) WHERE status_sincronizacao <> 'sincronizado';
+`;
+
+async function aplicarSchemaInicial(database: SQLiteDatabase): Promise<void> {
+  await database.execAsync(INITIAL_SCHEMA);
+
+  for (const category of DEFAULT_CATEGORIES) {
+    await database.runAsync(
+      `INSERT OR IGNORE INTO CATEGORIA
+        (id_categoria, id_usuario, nome, tipo, cor, icone, padrao, status_sincronizacao)
+       VALUES (?, NULL, ?, ?, ?, ?, 1, 'sincronizado')`,
+      category.id,
+      category.nome,
+      category.tipo,
+      category.cor,
+      category.icone,
+    );
+  }
+}
+
+const MIGRACOES: Record<number, (database: SQLiteDatabase) => Promise<void>> = {
+  1: aplicarSchemaInicial,
+  2: (database) => database.execAsync(SCHEMA_V2),
+};
+
+export async function migrateDatabase(
+  database: SQLiteDatabase,
+  versaoAlvo: number = DATABASE_VERSION,
+): Promise<void> {
   const result = await database.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const currentVersion = result?.user_version ?? 0;
 
@@ -106,24 +197,10 @@ export async function migrateDatabase(database: SQLiteDatabase): Promise<void> {
     throw new Error(`O banco local está na versão ${currentVersion}, superior à suportada pelo aplicativo.`);
   }
 
-  if (currentVersion === DATABASE_VERSION) return;
-
-  await database.withTransactionAsync(async () => {
-    await database.execAsync(INITIAL_SCHEMA);
-
-    for (const category of DEFAULT_CATEGORIES) {
-      await database.runAsync(
-        `INSERT OR IGNORE INTO CATEGORIA
-          (id_categoria, id_usuario, nome, tipo, cor, icone, padrao, status_sincronizacao)
-         VALUES (?, NULL, ?, ?, ?, ?, 1, 'sincronizado')`,
-        category.id,
-        category.nome,
-        category.tipo,
-        category.cor,
-        category.icone,
-      );
-    }
-
-    await database.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
-  });
+  for (let versao = currentVersion + 1; versao <= versaoAlvo; versao++) {
+    await database.withTransactionAsync(async () => {
+      await MIGRACOES[versao](database);
+      await database.execAsync(`PRAGMA user_version = ${versao}`);
+    });
+  }
 }

@@ -3,7 +3,7 @@ import { useToast } from '../components';
 import { useAuth } from '../context/AuthContext';
 import { categoriaRepository } from '../repositories/categoriaRepository';
 import { lancamentoRepository } from '../repositories/lancamentoRepository';
-import type { Observavel } from '../repositories/memory';
+import type { Observavel } from '../repositories/base';
 import type { Categoria, Lancamento } from '../types';
 import { useObservado } from './useObservado';
 
@@ -33,14 +33,12 @@ export function useLancamentos(): UseLancamentosResult {
   );
 
   const carregarDados = useCallback(async () => {
-    const [listaLancamentos, listaCategorias] = await Promise.all([
-      userId ? lancamentoRepository.listar(userId) : Promise.resolve([]),
-      categoriaRepository.listar(),
+    if (!userId) return { lancamentos: [], categorias: [] };
+    const [lancamentos, categorias] = await Promise.all([
+      lancamentoRepository.listar(userId),
+      categoriaRepository.listar(userId),
     ]);
-    return {
-      lancamentos: listaLancamentos,
-      categorias: listaCategorias.filter((c) => !c.excluido),
-    };
+    return { lancamentos, categorias };
   }, [userId]);
 
   const { dados, loading, error } = useObservado(fonteCombinada, carregarDados, {

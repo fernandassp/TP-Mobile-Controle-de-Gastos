@@ -3,6 +3,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import type { DadosLancamento } from '../lancamentoRepository';
 import { lancamentoRepository } from '../lancamentoRepository';
 import { runDatabaseOperation } from '../../database';
+import { DEFAULT_CATEGORIES } from '../../constants/categories';
 import type { TipoLancamento } from '../../types';
 
 jest.mock('../../database', () => ({
@@ -35,7 +36,9 @@ type ParametroSql = string | number | null;
 
 class BancoSqliteFake {
   readonly usuarios = new Set<string>();
-  readonly categorias = new Map<string, CategoriaArmazenada>();
+  readonly categorias = new Map<string, CategoriaArmazenada>(
+    DEFAULT_CATEGORIES.map((c) => [c.id, { idUsuario: null, tipo: c.tipo, excluido: 0 }]),
+  );
   readonly lancamentos = new Map<string, LancamentoArmazenado>();
 
   async withTransactionAsync(task: () => Promise<void>): Promise<void> {

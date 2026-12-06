@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS CATEGORIA (
     excluido INTEGER NOT NULL DEFAULT 0 CHECK (excluido IN (0, 1)),
     status_sincronizacao TEXT NOT NULL DEFAULT 'pendente'
         CHECK (status_sincronizacao IN ('pendente', 'sincronizado', 'erro')),
+    data_atualizacao TEXT,
     FOREIGN KEY (id_usuario) REFERENCES USUARIO (id_usuario) ON DELETE CASCADE
 );
 
@@ -45,10 +46,10 @@ CREATE TABLE IF NOT EXISTS ORCAMENTO (
     mes_referencia TEXT NOT NULL,
     valor_limite REAL NOT NULL CHECK (valor_limite > 0),
     percentual_alerta INTEGER NOT NULL DEFAULT 80 CHECK (percentual_alerta IN (50, 70, 80, 90)),
+    data_atualizacao TEXT NOT NULL DEFAULT (datetime('now')),
     excluido INTEGER NOT NULL DEFAULT 0 CHECK (excluido IN (0, 1)),
     status_sincronizacao TEXT NOT NULL DEFAULT 'pendente'
         CHECK (status_sincronizacao IN ('pendente', 'sincronizado', 'erro')),
-    UNIQUE (id_usuario, id_categoria, mes_referencia),
     FOREIGN KEY (id_usuario) REFERENCES USUARIO (id_usuario) ON DELETE CASCADE,
     FOREIGN KEY (id_categoria) REFERENCES CATEGORIA (id_categoria)
 );
@@ -56,12 +57,15 @@ CREATE TABLE IF NOT EXISTS ORCAMENTO (
 CREATE TABLE IF NOT EXISTS ALERTA (
     id_alerta TEXT PRIMARY KEY NOT NULL,
     id_orcamento TEXT NOT NULL,
+    nivel TEXT NOT NULL CHECK (nivel IN ('alerta', 'limite')),
     data_hora TEXT NOT NULL DEFAULT (datetime('now')),
     percentual_atingido INTEGER NOT NULL,
     mensagem TEXT NOT NULL,
     lido INTEGER NOT NULL DEFAULT 0 CHECK (lido IN (0, 1)),
+    data_atualizacao TEXT NOT NULL DEFAULT (datetime('now')),
     status_sincronizacao TEXT NOT NULL DEFAULT 'pendente'
         CHECK (status_sincronizacao IN ('pendente', 'sincronizado', 'erro')),
+    UNIQUE (id_orcamento, nivel),
     FOREIGN KEY (id_orcamento) REFERENCES ORCAMENTO (id_orcamento) ON DELETE CASCADE
 );
 
@@ -90,9 +94,17 @@ CREATE INDEX IF NOT EXISTS idx_lancamento_categoria
     ON LANCAMENTO (id_categoria);
 CREATE INDEX IF NOT EXISTS idx_lancamento_sync
     ON LANCAMENTO (status_sincronizacao) WHERE status_sincronizacao = 'pendente';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_orcamento_categoria_mes
+    ON ORCAMENTO (id_usuario, id_categoria, mes_referencia) WHERE excluido = 0;
 CREATE INDEX IF NOT EXISTS idx_orcamento_usuario_mes
     ON ORCAMENTO (id_usuario, mes_referencia);
+CREATE INDEX IF NOT EXISTS idx_orcamento_sync
+    ON ORCAMENTO (status_sincronizacao) WHERE status_sincronizacao <> 'sincronizado';
+CREATE INDEX IF NOT EXISTS idx_categoria_sync
+    ON CATEGORIA (status_sincronizacao) WHERE status_sincronizacao <> 'sincronizado';
+CREATE INDEX IF NOT EXISTS idx_alerta_sync
+    ON ALERTA (status_sincronizacao) WHERE status_sincronizacao <> 'sincronizado';
 CREATE INDEX IF NOT EXISTS idx_categoria_usuario
     ON CATEGORIA (id_usuario);
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
