@@ -2,8 +2,7 @@ import { v4 as uuid } from 'uuid';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { runDatabaseOperation } from '../database';
 import { ensureLocalUser } from '../database/users';
-import { categoriaRepository } from './categoriaRepository';
-import { NaoEncontradoError, type Observavel } from './memory';
+import { NaoEncontradoError, type Observavel } from './base';
 import type { Lancamento, TipoLancamento } from '../types';
 
 export type DadosLancamento = {
@@ -86,44 +85,25 @@ function mapearLancamento(row: LancamentoRow): Lancamento {
   };
 }
 
-async function registrarCategoria(
+async function validarCategoria(
   database: SQLiteDatabase,
   idUsuario: string,
   dados: DadosLancamento,
 ): Promise<void> {
-  const categoria = await categoriaRepository.obterPorId(dados.categoriaId);
-  if (!categoria || categoria.excluido || categoria.tipo !== dados.tipo) {
-    throw new Error('A categoria selecionada não existe ou não corresponde ao tipo do lançamento.');
-  }
-
-  const donoCategoria = categoria.padrao ? null : idUsuario;
-  await database.runAsync(
-    `INSERT OR IGNORE INTO CATEGORIA
-      (id_categoria, id_usuario, nome, tipo, cor, icone, padrao, excluido, status_sincronizacao)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'pendente')`,
-    categoria.id,
-    donoCategoria,
-    categoria.nome,
-    categoria.tipo,
-    categoria.cor,
-    categoria.icone,
-    Number(categoria.padrao),
-  );
-
-  const categoriaSalva = await database.getFirstAsync<CategoriaRow>(
+  const categoria = await database.getFirstAsync<CategoriaRow>(
     `SELECT id_usuario, tipo, excluido
      FROM CATEGORIA
      WHERE id_categoria = ?
        AND (id_usuario IS NULL OR id_usuario = ?)
        AND tipo = ?
        AND excluido = 0`,
-    categoria.id,
+    dados.categoriaId,
     idUsuario,
     dados.tipo,
   );
 
-  if (!categoriaSalva) {
-    throw new Error('A categoria não está disponível para este usuário.');
+  if (!categoria) {
+    throw new Error('A categoria selecionada não existe ou não corresponde ao tipo do lançamento.');
   }
 }
 
@@ -180,7 +160,7 @@ export const lancamentoRepository: LancamentoRepository = {
     await runDatabaseOperation(async (database) => {
       await database.withTransactionAsync(async () => {
         await ensureLocalUser(database, idUsuario);
-        await registrarCategoria(database, idUsuario, validado);
+        await validarCategoria(database, idUsuario, validado);
         await database.runAsync(
           `INSERT INTO LANCAMENTO
             (id_lancamento, id_usuario, id_categoria, tipo, valor, data, descricao, excluido, status_sincronizacao)
@@ -215,7 +195,7 @@ export const lancamentoRepository: LancamentoRepository = {
     await runDatabaseOperation(async (database) => {
       await database.withTransactionAsync(async () => {
         await ensureLocalUser(database, idUsuario);
-        await registrarCategoria(database, idUsuario, validado);
+        await validarCategoria(database, idUsuario, validado);
         const result = await database.runAsync(
           `UPDATE LANCAMENTO
            SET id_categoria = ?, tipo = ?, valor = ?, data = ?, descricao = ?,
