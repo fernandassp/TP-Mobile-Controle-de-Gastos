@@ -6,6 +6,10 @@ import { setSyncStatus } from './syncStatusStore';
 let unsubscribeNetwork: (() => void) | null = null;
 let currentUserId: string | null = null;
 let isSyncing = false;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryAttempt = 0;
+
+const RETRY_DELAYS = [5000, 15000, 30000];
 
 export function startSyncManager(userId: string): () => void {
   if (!userId.trim()) {
@@ -15,8 +19,37 @@ export function startSyncManager(userId: string): () => void {
   stopSyncManager();
 
   currentUserId = userId;
+  retryAttempt = 0;
 
-  async function synchronize() {
+  function cancelRetry(): void {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  }
+
+  function scheduleRetry(): void {
+    if (!currentUserId || retryTimer) {
+      return;
+    }
+
+    if (retryAttempt >= RETRY_DELAYS.length) {
+      console.warn('[SYNC] Limite de novas tentativas atingido.');
+      return;
+    }
+
+    const delay = RETRY_DELAYS[retryAttempt];
+    retryAttempt++;
+
+    console.log(`[SYNC] Nova tentativa em ${delay / 1000} segundos.`);
+
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void synchronize();
+    }, delay);
+  }
+
+  async function synchronize(): Promise<void> {
     if (!currentUserId || isSyncing) {
       return;
     }
@@ -24,10 +57,18 @@ export function startSyncManager(userId: string): () => void {
     isSyncing = true;
 
     try {
-      await syncPendingLaunches();
+      const result = await syncPendingLaunches();
+
+      if (result.falhas > 0 || result.pendentes > 0) {
+        scheduleRetry();
+      } else {
+        retryAttempt = 0;
+        cancelRetry();
+      }
     } catch (error) {
       setSyncStatus('error');
       console.error('Erro na sincronização automática:', error);
+      scheduleRetry();
     } finally {
       isSyncing = false;
     }
@@ -39,8 +80,10 @@ export function startSyncManager(userId: string): () => void {
       network.isInternetReachable !== false;
 
     if (isOnline) {
+      cancelRetry();
       void synchronize();
     } else {
+      cancelRetry();
       setSyncStatus('offline');
     }
   });
@@ -56,6 +99,12 @@ export function stopSyncManager(): void {
     unsubscribeNetwork = null;
   }
 
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+
   currentUserId = null;
+  retryAttempt = 0;
   isSyncing = false;
 }

@@ -85,4 +85,99 @@ describe('syncManager', () => {
   test('deve rejeitar usuário vazio', () => {
     expect(() => startSyncManager('')).toThrow();
   });
+
+  test('deve tentar novamente quando houver lançamentos pendentes', async () => {
+  jest.useFakeTimers();
+
+  jest.mocked(syncPendingLaunches)
+    .mockResolvedValueOnce({
+      enviados: 0,
+      falhas: 1,
+      pendentes: 1,
+    })
+    .mockResolvedValue({
+      enviados: 1,
+      falhas: 0,
+      pendentes: 0,
+    });
+
+  startSyncManager('usuario-1');
+
+  await jest.advanceTimersByTimeAsync(5000);
+
+  expect(syncPendingLaunches).toHaveBeenCalledTimes(2);
+
+  jest.useRealTimers();
+});
+
+test('deve cancelar nova tentativa ao parar o gerenciador', async () => {
+  jest.useFakeTimers();
+
+  jest.mocked(syncPendingLaunches).mockResolvedValue({
+    enviados: 0,
+    falhas: 1,
+    pendentes: 1,
+  });
+
+  const parar = startSyncManager('usuario-1');
+
+  await Promise.resolve();
+
+  parar();
+
+  await jest.advanceTimersByTimeAsync(5000);
+
+  expect(syncPendingLaunches).toHaveBeenCalledTimes(1);
+
+  jest.useRealTimers();
+});
+
+test('deve cancelar nova tentativa quando perder conexão', async () => {
+  jest.useFakeTimers();
+
+  jest.mocked(syncPendingLaunches).mockResolvedValue({
+    enviados: 0,
+    falhas: 1,
+    pendentes: 1,
+  });
+
+  startSyncManager('usuario-1');
+
+  await Promise.resolve();
+
+  callbackRede?.({
+    isConnected: false,
+    isInternetReachable: false,
+  });
+
+  await jest.advanceTimersByTimeAsync(5000);
+
+  expect(syncPendingLaunches).toHaveBeenCalledTimes(1);
+
+  stopSyncManager();
+  jest.useRealTimers();
+});
+
+test('deve respeitar o limite de três novas tentativas', async () => {
+  jest.useFakeTimers();
+
+  jest.mocked(syncPendingLaunches).mockResolvedValue({
+    enviados: 0,
+    falhas: 1,
+    pendentes: 1,
+  });
+
+  startSyncManager('usuario-1');
+
+  await jest.advanceTimersByTimeAsync(0);
+  await jest.advanceTimersByTimeAsync(5000);
+  await jest.advanceTimersByTimeAsync(15000);
+  await jest.advanceTimersByTimeAsync(30000);
+  await jest.advanceTimersByTimeAsync(60000);
+
+  expect(syncPendingLaunches).toHaveBeenCalledTimes(4);
+
+  stopSyncManager();
+  jest.useRealTimers();
+});
 });

@@ -276,5 +276,7 @@ expect(banco.ultimaSincronizacao).not.toBeNull();
 
     expect(enviarDocumento).not.toHaveBeenCalled();
     expect(getSyncStatus()).toBe('error');
+
+    
   });
 });
